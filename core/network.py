@@ -1,18 +1,52 @@
 # DeFormer (Meta Platforms, Inc. and affiliates), MLX inference adaptation.
 # See LICENSE and NOTICE.txt. For released S and M checkpoints only.
-import time, math, json, os
+import time, math, json
 from pathlib import Path
 import numpy as np
 import mlx.core as mx
 
 root=Path(__file__).resolve().parent
+
+# Keep the original FP16 expression. Fuse only the elementwise activation.
+
+@mx.compile
 def gelu(x):
     return 0.5*x*(1+mx.erf(x*0.7071067811865476))
+
+# FIS-RoPE uses a 64-wide head. Read each adjacent pair once. The
+# volatile products enforce the same FP16 rounding as four MLX multiplies.
+rotate_pair=mx.fast.metal_kernel(
+    name="deformer_rotate_pair", input_names=["v","cosine","sine"],output_names=["out"],
+    compile_options={"math_mode":"safe"},
+    source="""
+        const uint i = thread_position_in_grid.x;
+        const uint k = i % (cosine_shape[0]*32);
+        const half a = v[2*i], b = v[2*i+1];
+        const half c = cosine[k], s = sine[k];
+        volatile half ac = a*c, bs = b*s, asn = a*s, bc = b*c;
+        out[2*i] = ac-bs;
+        out[2*i+1] = asn+bc;
+    """)
+
+def rotate_pairs(v,co,si):
+    assert v.shape[-1] == 64 and co.shape == si.shape == (v.shape[-2],32)
+    return rotate_pair(inputs=[v,co,si],grid=(v.size//2,1,1),
+                       threadgroup=(256,1,1),output_shapes=[v.shape],output_dtypes=[v.dtype])[0]
 
 class Network:
     def __init__(self,name,mode,poll=lambda:None):
         self.cfg=json.loads((root/(name+'.json')).read_text())
-        self.batch,self.cool,self.cache={'eco':(2,.65,96),'balanced':(6,.12,256),'max':(12,0,512)}[mode]
+        # Rows per batch, queued batches, duty cycle delay, cache cap in MiB.
+        self.batch,self.depth,self.cool,self.cache={
+            'eco': (2,1,.65,256),
+            'balanced': (4,2,.04,768),
+            'max': (4,3,0,1024),
+        }[mode]
+        # On M, changing the row count can switch the GEMM algorithm and
+        # alter FP16 rounding. Preserve the 2.0 batch sizes for each mode.
+        if name=='m':
+            self.batch={'eco':2,'balanced':6,'max':12}[mode]
+            self.depth=min(2,self.depth)
         self.poll=poll
         mx.set_cache_limit(self.cache*1024**2)
         self.dtype=mx.float16
@@ -32,7 +66,20 @@ class Network:
         return x
 
     def chunks(self,x,size,fn):
-        return self.ready(mx.concatenate([self.ready(fn(x[i:i+size])) for i in range(0,len(x),size)]))
+        # Queue independent rows but cap the number of in-flight batches.
+        # Evaluate in input order so the reduction axes never change.
+        parts=[]
+        for i in range(0,len(x),size):
+            y=fn(x[i:i+size])
+            if self.depth==1:
+                self.ready(y)
+            else:
+                mx.async_eval(y)
+                if len(parts)>=self.depth-1:
+                    mx.eval(parts[1-self.depth])
+                self.poll()
+            parts.append(y)
+        return self.ready(mx.concatenate(parts))
 
     def linear(self,x,p):
         return mx.addmm(self.w[p+'.bias'],x,self.w[p+'.weight'].T)
@@ -56,8 +103,7 @@ class Network:
         co,si=self.trig[l,tokens]
         def rotate(y,key):
             y=mx.fast.rms_norm(y,self.w[p+'.attn.'+key+'_norm.scale'],1e-6)
-            a,b=y[...,::2],y[...,1::2]
-            return mx.stack([a*co-b*si,a*si+b*co],axis=-1).reshape(y.shape)
+            return rotate_pairs(y,co,si)
         z=mx.fast.scaled_dot_product_attention(rotate(q,'q'),rotate(k,'k'),v,scale=0.125)
         return x+self.linear(z.transpose(0,2,1,3).reshape(b,l,c),p+'.attn.out')
 

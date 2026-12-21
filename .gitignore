@@ -16,3 +16,4 @@ dist/
 runtime/
 packages/
 *.part
+*.npy

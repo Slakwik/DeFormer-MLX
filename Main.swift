@@ -187,7 +187,7 @@ struct Studio: View {
         VStack(alignment:.leading,spacing:20) {
             HStack {
                 Image(systemName:"waveform").font(.title).foregroundStyle(mint)
-                Text("DeFormer MLX").font(.system(size:25,weight:.bold))
+                Text("DeFormer MLX 2.1").font(.system(size:25,weight:.bold))
                 Spacer()
                 Text("WAV  ·  44,1 кГц  ·  32-bit float").foregroundStyle(.secondary)
             }
@@ -205,7 +205,7 @@ struct Studio: View {
                     }.pickerStyle(.segmented).frame(width:345)
                 }
                 HStack {
-                    Text(job.mode == "eco" ? "Малые блоки и паузы для снижения нагрузки" : job.mode == "max" ? "Крупные блоки без пауз, больше расход памяти" : "Средние блоки с короткими паузами")
+                    Text(job.mode == "eco" ? "Малые блоки и паузы для снижения нагрузки" : job.mode == "max" ? "Без пауз, больше памяти для вычислений" : "Два блока в очереди, короткие паузы")
                         .foregroundStyle(.secondary).font(.callout)
                     Spacer()
                     Picker("Перекрытие",selection:$job.overlap) {

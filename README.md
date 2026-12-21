@@ -15,15 +15,38 @@ A native macOS app for separating music into 12 instrument tracks on Apple Silic
 
 Для длинных треков перекрытие 25 % сокращает число обрабатываемых фрагментов примерно на треть по сравнению с исходными 50 %. При заметных стыках попробуйте 50 %. Модель M требует больше времени и памяти. Полный набор из 12 WAV занимает около 254 МБ на минуту музыки.
 
-## Modes and performance
+## Version 2.1
 
-| Mode | Scheduling | Time | Peak MLX allocations |
-| --- | --- | ---: | ---: |
-| Эко / Eco | Small batches, lower CPU priority, longer pauses | 46.9 s | 1.80 GB |
-| Баланс / Balanced | Medium batches with short pauses | 27.8 s | 1.80 GB |
-| Максимум / Maximum | Larger batches, no intentional pauses | 27.1 s | 2.08 GB |
+The MLX backend uses a custom paired rotary Metal kernel with explicit FP16 rounding, compiled GELU and a bounded queue of GPU operations. Checkpoints, neural precision, spectral transforms and overlap-add remain unchanged.
 
-One local run per mode on an Apple M5 with 16 GB of unified memory, using DeFormer-S and the same four-second synthetic clip. All 12 tracks matched across modes in this test. Peak MLX allocations exclude other process and system memory. These numbers do not predict full-song processing time. Eco reduces sustained activity through pauses and does not impose a hard power or memory limit.
+| Mode | Scheduling |
+| --- | --- |
+| Эко / Eco | One batch at a time, reduced CPU priority and longer pauses |
+| Баланс / Balanced | Bounded queue with short pauses |
+| Максимум / Maximum | No intentional pauses |
+
+Eco reduces sustained activity through pauses and does not impose a hard power or memory limit. The fastest mode depends on the hardware and workload.
+
+### Local comparison
+
+Apple M5, 16 GB unified memory, macOS 27.0.1. Same seven-second stereo excerpt, DeFormer-S, Balanced, 25% overlap, all 12 WAV files. Each run processed two four-second windows including their shared boundary. Times include process startup, decoding and export.
+
+| Version | Wall time | Peak MLX allocations |
+| --- | ---: | ---: |
+| 2.0 | 40.89 s | 1.80 GB |
+| 2.1 | 30.88 s | 1.87 GB |
+
+All 7,408,800 decoded float samples matched exactly in this comparison. Single-run results are specific to the tested input and device. Peak MLX allocations exclude the allocator cache, other process memory and the system. The audio is not part of this repository.
+
+### Profile a local build
+
+Use the same input and settings for both builds. This example compares the first four seconds of a 44.1 kHz stereo WAV. The benchmark reports encoder, separation and decoder wall times, excluding model loading and file I/O. It exits with an error on any sample mismatch.
+
+```bash
+PY="dist/DeFormer MLX.app/Contents/Resources/runtime/bin/python3.12"
+"$PY" -IB benchmark.py "/path/to/2.0/DeFormer MLX.app" song.wav --save ref.npy
+"$PY" -IB benchmark.py "dist/DeFormer MLX.app" song.wav --compare ref.npy
+```
 
 ## Build from source
 

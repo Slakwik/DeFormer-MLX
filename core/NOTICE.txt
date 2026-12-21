@@ -7,3 +7,5 @@ The original weights are stored as safetensors with transposed convolutions
 for channels-last inference. The MLX adaptation uses half-precision neural
 layers, float32 audio transforms, sliced attention and selective decoding.
 Streaming overlap-add is adapted from deformer/inference.py.
+Version 2.1 uses a custom Metal kernel for paired rotary transforms, compiled
+GELU and a bounded queue. Weights and windowing are unchanged from 2.0.
