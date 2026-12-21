@@ -1,0 +1,9 @@
+DeFormer — Copyright (c) Meta Platforms, Inc. and affiliates.
+https://github.com/facebookresearch/DeFormer
+https://huggingface.co/facebook/DeFormer
+CC BY-NC 4.0, see LICENSE.
+This unofficial macOS application adapts DeFormer S/M for Apple MLX.
+The original weights are stored as safetensors with transposed convolutions
+for channels-last inference. The MLX adaptation uses half-precision neural
+layers, float32 audio transforms, sliced attention and selective decoding.
+Streaming overlap-add is adapted from deformer/inference.py.
